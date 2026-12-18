@@ -1,38 +1,6 @@
 import os, sys
 from math import gcd
 
-FULL = 0
-
-
-def main():
-    inp_dir = os.environ.get('MAKEFUN_INPUT_DIR') or '/input'
-    out_dir = os.environ.get('MAKEFUN_OUTPUT_DIR') or '/output'
-    inp = None
-    if os.path.isdir(inp_dir):
-        fs = os.listdir(inp_dir)
-        if fs:
-            inp = os.path.join(inp_dir, fs[0])
-    if inp is None:
-        inp = sys.argv[1]
-    with open(inp, 'rb') as f:
-        lines = f.read().decode().split('\n')
-    n = int(lines[0])
-    out = []
-    for i in range(1, n + 1):
-        x = int(lines[i])
-        out.append(' '.join(map(str, factor(x))))
-    res = '\n'.join(out) + '\n'
-    if os.path.isdir(out_dir):
-        name = os.path.basename(inp)
-        if name.endswith('.in'):
-            name = name[:-3] + '.out'
-        p = os.path.join(out_dir, name)
-    else:
-        p = sys.argv[2]
-    with open(p, 'w') as f:
-        f.write(res)
-
-
 _SMALL = []
 
 def _sieve(limit):
@@ -46,9 +14,14 @@ def _sieve(limit):
     return ps
 
 _SMALL = _sieve(100000)
+_SSET = set(_SMALL)
+_SMALL_BIG = tuple(_SMALL)
+
+# deterministic MR bases for < 2^64
+_MR_BASES = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
 
 
-def mr(n):
+def _mr(n):
     if n < 2:
         return False
     for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37):
@@ -56,10 +29,10 @@ def mr(n):
             return n == p
     d = n - 1
     s = 0
-    while d % 2 == 0:
-        d //= 2
+    while not d & 1:
+        d >>= 1
         s += 1
-    for a in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37):
+    for a in _MR_BASES:
         x = pow(a, d, n)
         if x == 1 or x == n - 1:
             continue
@@ -72,69 +45,125 @@ def mr(n):
     return True
 
 
-def _pollard(n):
-    if n % 2 == 0:
+def _brent(n, c):
+    if not n & 1:
         return 2
-    # deterministic seed progression
-    for c in range(1, 64):
-        x = 2
-        y = 2
-        d = 1
-        while d == 1:
-            x = (x * x + c) % n
+    y = 2
+    m = 128
+    g = 1
+    r = 1
+    q = 1
+    while g == 1:
+        x = y
+        for _ in range(r):
             y = (y * y + c) % n
-            y = (y * y + c) % n
-            d = gcd(x - y, n)
+        k = 0
+        while k < r and g == 1:
+            ys = y
+            lim = min(m, r - k)
+            for _ in range(lim):
+                y = (y * y + c) % n
+                q = q * (x - y) % n
+            g = gcd(q, n)
+            k += m
+        r <<= 1
+    if g == n:
+        g = 1
+        while g == 1:
+            ys = (ys * ys + c) % n
+            g = gcd(x - ys, n)
+    return g
+
+
+def _pollard(n):
+    if not n & 1:
+        return 2
+    c = 1
+    while True:
+        d = _brent(n, c)
         if d != n:
             return d
-    return None
+        c += 1
 
 
-def factor(n, acc=None):
-    if acc is None:
-        acc = []
-    if n == 1:
-        return acc
-    for p in _SMALL:
+def factor(n):
+    acc = []
+    for p in _SMALL_BIG:
         if p * p > n:
             break
-        while n % p == 0:
-            acc.append(p)
-            n //= p
-        if n == 1:
-            return acc
+        if n % p == 0:
+            while n % p == 0:
+                acc.append(p)
+                n //= p
+            if n == 1:
+                return acc
     if n == 1:
         return acc
-    if mr(n):
+    if _mr(n):
         acc.append(n)
         return acc
-    # try small divisors batch up to 100000 already done; go rho
     stack = [n]
     while stack:
         m = stack.pop()
         if m == 1:
             continue
-        if mr(m):
+        if m in _SSET:
+            acc.append(m)
+            continue
+        if _mr(m):
             acc.append(m)
             continue
         d = _pollard(m)
-        if d is None:
-            # fallback trial division to sqrt
-            i = 2
-            r = int(m ** 0.5)
-            while i <= r:
-                if m % i == 0:
-                    stack.append(i)
-                    stack.append(m // i)
-                    break
-                i += 1
-            else:
-                acc.append(m)
-            continue
         stack.append(d)
         stack.append(m // d)
     acc.sort()
     return acc
 
 
-main()
+def main():
+    inp_dir = os.environ.get('MAKEFUN_INPUT_DIR') or '/input'
+    out_dir = os.environ.get('MAKEFUN_OUTPUT_DIR') or '/output'
+    inp = None
+    name = None
+    if os.path.isdir(inp_dir):
+        for fn in os.listdir(inp_dir):
+            if fn.endswith('.in'):
+                inp = os.path.join(inp_dir, fn)
+                name = fn
+                break
+    if inp is None:
+        if len(sys.argv) > 1:
+            inp = sys.argv[1]
+        else:
+            inp = '/dev/stdin'
+    if name is None:
+        name = os.path.basename(inp)
+        if name.endswith('.in'):
+            name = name[:-3] + '.out'
+    with open(inp, 'rb') as f:
+        data = f.read()
+    lines = data.split(b'\n')
+    n = int(lines[0])
+    out = []
+    cache = {}
+    for i in range(1, n + 1):
+        x = int(lines[i])
+        r = cache.get(x)
+        if r is None:
+            r = factor(x)
+            cache[x] = r
+        out.append(' '.join(map(str, r)))
+    res = '\n'.join(out) + '\n'
+    if os.path.isdir(out_dir):
+        p = os.path.join(out_dir, name)
+    elif len(sys.argv) > 2:
+        p = sys.argv[2]
+    else:
+        sys.stdout.write(res)
+        return
+    with open(p, 'w') as f:
+        f.write(res)
+
+
+if __name__ == '__main__':
+    main()
