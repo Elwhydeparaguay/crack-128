@@ -138,8 +138,8 @@ def main():
             inp = '/dev/stdin'
     if name is None:
         name = os.path.basename(inp)
-        if name.endswith('.in'):
-            name = name[:-3] + '.out'
+    if name.endswith('.in'):
+        name = name[:-3] + '.out'
     with open(inp, 'rb') as f:
         data = f.read()
     lines = data.split(b'\n')
